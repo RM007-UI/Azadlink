@@ -14,6 +14,37 @@ import java.util.concurrent.atomic.AtomicInteger
 object PsiphonAutoConnector {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val generation = AtomicInteger(0)
+    private val lifecycleLock = Any()
+    private var activeListener: ((TunnelSnapshot) -> Unit)? = null
+    private var activeWatchdog: Runnable? = null
+
+    private fun beginRun(): Int = synchronized(lifecycleLock) {
+        val run = generation.incrementAndGet()
+        activeWatchdog?.let(mainHandler::removeCallbacks)
+        activeListener?.let(TunnelBus::removeStatusListener)
+        activeWatchdog = null
+        activeListener = null
+        run
+    }
+
+    private fun clearAttempt(run: Int, listener: (TunnelSnapshot) -> Unit, watchdog: Runnable) {
+        synchronized(lifecycleLock) {
+            mainHandler.removeCallbacks(watchdog)
+            TunnelBus.removeStatusListener(listener)
+            if (generation.get() == run && activeListener === listener) {
+                activeListener = null
+                activeWatchdog = null
+            }
+        }
+    }
+
+    /**
+     * Invalidates retries and timers without stopping the shared Aether service.
+     * A replacement Aether/Psiphon config is started immediately afterwards.
+     */
+    fun cancelPending() {
+        beginRun()
+    }
 
     fun connect(
         context: Context,
@@ -21,14 +52,19 @@ object PsiphonAutoConnector {
         country: String = "",
         chainOverMasque: Boolean = false
     ) {
-        val run = generation.incrementAndGet()
+        val run = beginRun()
+        // Aether and Psiphon share one VpnService. Prevent an old MASQUE fallback
+        // callback from stopping the Psiphon session that is about to replace it.
+        AetherAutoConnector.cancelPending()
+
         try {
             val app = context.applicationContext
             val routingPrefs = app.getSharedPreferences("azadlink_routing", Context.MODE_PRIVATE)
             val countryCode = country.trim().uppercase().takeIf {
                 it.isEmpty() || it.matches(Regex("[A-Z]{2}"))
             } ?: ""
-            val settings = mapOf<String, Any?>(
+            val ipVersion = AetherAutoConnector.automaticIpVersion(app)
+            val routingSettings = mapOf<String, Any?>(
                 "psiphon" to if (chainOverMasque) "chain" else "only",
                 "psiphonCountry" to countryCode,
                 "psiphonMode" to "auto",
@@ -36,11 +72,9 @@ object PsiphonAutoConnector {
                 "psiphonRejectCensoredPeers" to true,
                 "protocol" to "masque",
                 "modeLabel" to if (chainOverMasque) "MASQUE → Psiphon" else "Psiphon",
-                "transport" to "h2",
-                "scanMode" to "balanced",
+                "ipVersion" to ipVersion,
                 "obfuscation" to "firewall",
                 "noizeProfile" to "firewall",
-                "ipVersion" to "both",
                 "logLevel" to "info",
                 "endpoint" to "",
                 "socksPort" to 1819,
@@ -55,90 +89,132 @@ object PsiphonAutoConnector {
                 "splitTunnelMode" to (routingPrefs.getString("split_mode", "disabled") ?: "disabled"),
                 "bypassedApps" to (routingPrefs.getStringSet("selected_apps", emptySet())?.toList() ?: emptyList<String>())
             )
-            // Chain mode reserves 1829/1830 for the inner Aether SOCKS/HTTP proxy;
-            // Psiphon remains exposed on the final local SOCKS port 1819.
-            val args = if (chainOverMasque) listOf(
-                "--bind", "127.0.0.1:1829",
-                "--http-proxy", "127.0.0.1:1830",
-                "--scan", "balanced",
-                "--log-level", "info",
-                "--ip", "both",
-                "--validate-secs", "10",
-                "--reconnect-secs", "2",
-                "--noize", "firewall",
-                "--masque",
-                "--masque-sni", "www.cloudflare.com",
-                "--h2"
-            ) else emptyList()
 
-            onStatusMain(onStatus, if (chainOverMasque)
+            onStatusMain(onStatus, if (chainOverMasque) {
                 "در حال راه‌اندازی زنجیرهٔ MASQUE → Psiphon…"
-            else "در حال راه‌اندازی Psiphon با موقعیت ${countryCode.ifBlank { "سریع‌ترین/خودکار" }}…")
+            } else {
+                "در حال راه‌اندازی Psiphon با موقعیت ${countryCode.ifBlank { "سریع‌ترین/خودکار" }}…"
+            })
 
-            var sawConnecting = false
-            val attemptFinished = AtomicInteger(0)
-            lateinit var listener: (TunnelSnapshot) -> Unit
-            lateinit var watchdog: Runnable
+            fun startAttempt(transport: String, fallbackAttempt: Boolean) {
+                if (generation.get() != run) return
 
-            fun finishFailure(message: String) {
-                if (generation.get() != run || !attemptFinished.compareAndSet(0, 1)) return
-                mainHandler.removeCallbacks(watchdog)
-                TunnelBus.removeStatusListener(listener)
-                AetherVpnService.stop(app)
-                onStatusMain(onStatus, message)
-            }
+                val scanMode = if (chainOverMasque && transport == "h3") "turbo" else "balanced"
+                val settings = routingSettings.toMutableMap().apply {
+                    put("transport", transport)
+                    put("scanMode", scanMode)
+                }
 
-            listener = { snapshot ->
-                if (generation.get() != run) {
-                    mainHandler.removeCallbacks(watchdog)
-                    TunnelBus.removeStatusListener(listener)
+                // Keep the MASQUE SNI aligned with the CONNECT-IP authority.
+                // The old chain path sent www.cloudflare.com while CONNECT-IP used
+                // cloudflareaccess.com, which can select a different Cloudflare vhost.
+                val args = if (chainOverMasque) mutableListOf(
+                    "--bind", "127.0.0.1:1829",
+                    "--http-proxy", "127.0.0.1:1830",
+                    "--scan", scanMode,
+                    "--log-level", "info",
+                    "--ip", ipVersion,
+                    "--validate-secs", "10",
+                    "--reconnect-secs", "2",
+                    "--quick-reconnect",
+                    "--noize", "firewall",
+                    "--masque",
+                    "--masque-sni", "cloudflareaccess.com"
+                ).apply {
+                    if (transport == "h2") add("--h2")
                 } else {
-                    if (snapshot.stage == TunnelStage.CONNECTING || snapshot.stage == TunnelStage.VALIDATING) {
-                        sawConnecting = true
+                    emptyList()
+                }
+
+                var sawConnecting = false
+                val attemptFinished = AtomicInteger(0)
+                lateinit var listener: (TunnelSnapshot) -> Unit
+                lateinit var watchdog: Runnable
+
+                fun finishFailure(message: String) {
+                    if (generation.get() != run || !attemptFinished.compareAndSet(0, 1)) return
+                    clearAttempt(run, listener, watchdog)
+                    AetherVpnService.stop(app)
+
+                    // Start with HTTP/3 and fall back to HTTP/2 for the chain. HTTP/2
+                    // remains the compatibility path on networks that filter QUIC.
+                    if (chainOverMasque && transport == "h3" && !fallbackAttempt) {
+                        onStatusMain(onStatus, "$message؛ در حال تلاش جایگزین با HTTP/2…")
+                        mainHandler.postDelayed({
+                            if (generation.get() == run) startAttempt("h2", true)
+                        }, 1200L)
+                    } else {
+                        onStatusMain(
+                            onStatus,
+                            "اتصال ${if (chainOverMasque) "MASQUE → Psiphon" else "Psiphon"} ناموفق شد: $message"
+                        )
                     }
-                    if (sawConnecting) when (snapshot.stage) {
-                        TunnelStage.CONNECTED -> {
-                            if (attemptFinished.compareAndSet(0, 1)) {
-                                mainHandler.removeCallbacks(watchdog)
-                                TunnelBus.removeStatusListener(listener)
-                                onStatusMain(onStatus, if (chainOverMasque)
-                                    "متصل: MASQUE → Psiphon؛ رابط VPN برقرار شد."
-                                else "Psiphon متصل شد؛ رابط VPN برقرار شد.")
+                }
+
+                listener = { snapshot ->
+                    if (generation.get() != run) {
+                        clearAttempt(run, listener, watchdog)
+                    } else {
+                        if (snapshot.stage == TunnelStage.CONNECTING || snapshot.stage == TunnelStage.VALIDATING) {
+                            sawConnecting = true
+                        }
+                        if (sawConnecting) when (snapshot.stage) {
+                            TunnelStage.CONNECTED -> {
+                                if (attemptFinished.compareAndSet(0, 1)) {
+                                    clearAttempt(run, listener, watchdog)
+                                    onStatusMain(
+                                        onStatus,
+                                        if (chainOverMasque) {
+                                            "متصل: MASQUE → Psiphon؛ تونل و ترافیک تأیید شدند."
+                                        } else {
+                                            "Psiphon متصل شد؛ رابط VPN برقرار شد."
+                                        }
+                                    )
+                                }
                             }
+                            TunnelStage.FAILED -> {
+                                val detail = snapshot.message?.trim()?.takeIf { it.isNotEmpty() }
+                                    ?: "موتور نتوانست مسیر قابل‌استفاده‌ای بسازد"
+                                finishFailure(detail)
+                            }
+                            else -> Unit
                         }
-                        TunnelStage.FAILED -> {
-                            val detail = snapshot.message?.trim()?.takeIf { it.isNotEmpty() }
-                                ?.let { ": $it" }.orEmpty()
-                            finishFailure("اتصال ${if (chainOverMasque) "MASQUE → Psiphon" else "Psiphon"} ناموفق شد$detail")
-                        }
-                        else -> Unit
                     }
                 }
-            }
-            watchdog = Runnable {
-                val timeoutSeconds = if (chainOverMasque) 315 else 195
-                finishFailure(
-                    "${if (chainOverMasque) "MASQUE → Psiphon" else "Psiphon"} در $timeoutSeconds ثانیه آماده نشد؛ گزارش موتور را بررسی کن. ممکن است مسیر سرور در شبکهٔ فعلی در دسترس نباشد."
-                )
-            }
-            TunnelBus.addStatusListener(listener)
-            try {
-                AetherVpnService.start(app, TunnelConfig.fromMap(settings, args))
-                mainHandler.postDelayed(watchdog, if (chainOverMasque) 315_000L else 195_000L)
-            } catch (error: Throwable) {
-                if (attemptFinished.compareAndSet(0, 1)) {
-                    mainHandler.removeCallbacks(watchdog)
-                    TunnelBus.removeStatusListener(listener)
+
+                val timeoutMs = when {
+                    !chainOverMasque -> 195_000L
+                    transport == "h3" -> 300_000L // turbo scan (285s upstream budget) + headroom
+                    else -> 375_000L // balanced scan (360s upstream budget) + headroom
                 }
-                throw error
+                watchdog = Runnable {
+                    finishFailure(
+                        "مهلت تلاش ${transport.uppercase()} پس از ${timeoutMs / 1000L} ثانیه تمام شد"
+                    )
+                }
+
+                synchronized(lifecycleLock) {
+                    if (generation.get() != run) return
+                    activeListener = listener
+                    activeWatchdog = watchdog
+                    TunnelBus.addStatusListener(listener)
+                }
+                try {
+                    AetherVpnService.start(app, TunnelConfig.fromMap(settings, args))
+                    mainHandler.postDelayed(watchdog, timeoutMs)
+                } catch (error: Throwable) {
+                    finishFailure(error.message ?: error.javaClass.simpleName)
+                }
             }
+
+            startAttempt(if (chainOverMasque) "h3" else "h2", false)
         } catch (error: Throwable) {
             onStatusMain(onStatus, "خطای Psiphon: ${error.message ?: error.javaClass.simpleName}")
         }
     }
 
     fun disconnect(context: Context) {
-        generation.incrementAndGet()
+        cancelPending()
         AetherVpnService.stop(context.applicationContext)
     }
 
