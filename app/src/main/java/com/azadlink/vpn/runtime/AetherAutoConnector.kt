@@ -1,6 +1,7 @@
 package com.azadlink.vpn.runtime
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -9,6 +10,7 @@ import org.bepass.oblivion.vpn.TunnelConfig
 import org.bepass.oblivion.vpn.TunnelBus
 import org.bepass.oblivion.vpn.TunnelStage
 import java.io.File
+import java.net.Inet6Address
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -32,6 +34,9 @@ object AetherAutoConnector {
 
     fun connect(context: Context, onStatus: (String) -> Unit) {
         val appContext = context.applicationContext
+        // Both connectors use the same upstream AetherVpnService. Invalidate Psiphon's
+        // callbacks before replacing its session with a direct MASQUE attempt.
+        PsiphonAutoConnector.cancelPending()
         val generation = synchronized(lifecycleLock) {
             val next = connectionGeneration.incrementAndGet()
             // The previous implementation invalidated old callbacks but left the old core
@@ -97,7 +102,10 @@ object AetherAutoConnector {
                         .lowercase().let { if (it in setOf("turbo", "balanced", "thorough", "stealth", "ironclad")) it else "balanced" }
                 val firstScanMode = if (scanMode in setOf("thorough", "stealth", "ironclad")) "turbo" else scanMode
                 val fallbackScanMode = fallbackScanModeFor(scanMode, firstScanMode)
-                val ipVersion = if (automatic) "both" else (masquePrefs.getString("ip_version", "both") ?: "both")
+                // The device networks in the field logs have no IPv6 default route.
+                // Avoid spending scan time on IPv6 when Android cannot route it.
+                val ipVersion = if (automatic) ipVersionFor(hasIpv6DefaultRoute(appContext))
+                    else (masquePrefs.getString("ip_version", "both") ?: "both")
                 val obfuscation = if (automatic) "firewall" else (masquePrefs.getString("obfuscation", "firewall") ?: "firewall")
                 val transport = if (automatic) "h3" else if ((masquePrefs.getString("transport", "h2") ?: "h2") == "h2") "h2" else "h3"
                 val fragment = !automatic && masquePrefs.getBoolean("fragment", false) && transport == "h2"
@@ -253,12 +261,34 @@ object AetherAutoConnector {
         }, "azadlink-aether-connect").start()
     }
 
+    /**
+     * Invalidates retries/watchdogs without stopping the shared Aether service.
+     * Used when Psiphon is about to replace the current Aether session.
+     */
+    fun cancelPending() {
+        synchronized(lifecycleLock) {
+            connectionGeneration.incrementAndGet()
+        }
+    }
+
     fun disconnect(context: Context) {
         synchronized(lifecycleLock) {
             connectionGeneration.incrementAndGet()
             AetherVpnService.stop(context.applicationContext)
         }
     }
+
+    internal fun ipVersionFor(hasIpv6DefaultRoute: Boolean): String =
+        if (hasIpv6DefaultRoute) "both" else "v4"
+
+    private fun hasIpv6DefaultRoute(context: Context): Boolean = runCatching {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        val network = manager.activeNetwork ?: return false
+        val properties = manager.getLinkProperties(network) ?: return false
+        properties.routes.any { route ->
+            route.destination.prefixLength == 0 && route.destination.address is Inet6Address
+        }
+    }.getOrDefault(false)
 
     /**
      * Balanced samples candidate addresses; thorough scans the full subnet.
