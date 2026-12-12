@@ -12,6 +12,14 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Starts Psiphon directly or chains Psiphon over Aether/MASQUE. */
 object PsiphonAutoConnector {
+    internal const val MASQUE_CONNECT_SNI = "cloudflareaccess.com"
+
+    internal fun nextChainTransport(transport: String, fallbackAttempt: Boolean): String? =
+        if (transport == "h3" && !fallbackAttempt) "h2" else null
+
+    internal fun chainScanModeFor(transport: String): String =
+        if (transport == "h3") "turbo" else "balanced"
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val generation = AtomicInteger(0)
     private val lifecycleLock = Any()
@@ -99,7 +107,7 @@ object PsiphonAutoConnector {
             fun startAttempt(transport: String, fallbackAttempt: Boolean) {
                 if (generation.get() != run) return
 
-                val scanMode = if (chainOverMasque && transport == "h3") "turbo" else "balanced"
+                val scanMode = if (chainOverMasque) chainScanModeFor(transport) else "balanced"
                 val settings = routingSettings.toMutableMap().apply {
                     put("transport", transport)
                     put("scanMode", scanMode)
@@ -119,7 +127,7 @@ object PsiphonAutoConnector {
                     "--quick-reconnect",
                     "--noize", "firewall",
                     "--masque",
-                    "--masque-sni", "cloudflareaccess.com"
+                    "--masque-sni", MASQUE_CONNECT_SNI
                 ).apply {
                     if (transport == "h2") add("--h2")
                 } else {
@@ -138,10 +146,11 @@ object PsiphonAutoConnector {
 
                     // Start with HTTP/3 and fall back to HTTP/2 for the chain. HTTP/2
                     // remains the compatibility path on networks that filter QUIC.
-                    if (chainOverMasque && transport == "h3" && !fallbackAttempt) {
-                        onStatusMain(onStatus, "$message؛ در حال تلاش جایگزین با HTTP/2…")
+                    val nextTransport = if (chainOverMasque) nextChainTransport(transport, fallbackAttempt) else null
+                    if (nextTransport != null) {
+                        onStatusMain(onStatus, "$message؛ در حال تلاش جایگزین با ${nextTransport.uppercase()}…")
                         mainHandler.postDelayed({
-                            if (generation.get() == run) startAttempt("h2", true)
+                            if (generation.get() == run) startAttempt(nextTransport, true)
                         }, 1200L)
                     } else {
                         onStatusMain(
