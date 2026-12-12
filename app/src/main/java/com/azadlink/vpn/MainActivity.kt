@@ -695,7 +695,7 @@ private fun refreshState() {
     }
 
     private fun startPsiphonAutoConnect() {
-        stopOtherTunnelEngines("aether")
+        stopOtherTunnelEngines("psiphon")
         setConnectionUiState(ConnectionUiState.CONNECTING)
         topStatus.text = "وضعیت: در حال راه‌اندازی Psiphon…"
         val country = getSharedPreferences("azadlink_psiphon_settings", MODE_PRIVATE)
@@ -721,7 +721,7 @@ private fun refreshState() {
     }
 
     private fun startPsiphonChainConnect() {
-        stopOtherTunnelEngines("aether")
+        stopOtherTunnelEngines("psiphon")
         setConnectionUiState(ConnectionUiState.CONNECTING)
         topStatus.text = "وضعیت: در حال راه‌اندازی زنجیرهٔ MASQUE → Psiphon…"
         val country = getSharedPreferences("azadlink_psiphon_settings", MODE_PRIVATE)
@@ -814,7 +814,16 @@ private fun refreshState() {
     }
 
     private fun stopOtherTunnelEngines(keep: String) {
-        if (keep != "aether") AetherAutoConnector.disconnect(this)
+        // MASQUE and Psiphon share the upstream AetherVpnService. Invalidate the
+        // previous connector's retries/watchdog before a replacement session starts.
+        when (keep) {
+            "aether" -> PsiphonAutoConnector.cancelPending()
+            "psiphon" -> AetherAutoConnector.cancelPending()
+            else -> {
+                PsiphonAutoConnector.cancelPending()
+                AetherAutoConnector.disconnect(this)
+            }
+        }
         if (keep != "xray") stopService(Intent(this, AzadLinkVpnService::class.java))
         if (keep != "dns") stopService(Intent(this, ExternalDnsVpnService::class.java))
     }
@@ -1020,8 +1029,10 @@ private fun refreshState() {
 
     private fun onConnectionOrbTapped() {
         when (connectionUiState) {
-            ConnectionUiState.CONNECTING, ConnectionUiState.CONNECTED -> disconnectVpn()
-            ConnectionUiState.DISCONNECTING -> Unit
+            // A second tap while scanning must not revoke the active VpnService.
+            // Keep the connection attempt alive; disconnect is available after CONNECTED.
+            ConnectionUiState.CONNECTING, ConnectionUiState.DISCONNECTING -> Unit
+            ConnectionUiState.CONNECTED -> disconnectVpn()
             ConnectionUiState.DISCONNECTED, ConnectionUiState.FAILED -> connectSelectedProtocol()
         }
     }
