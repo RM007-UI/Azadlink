@@ -18,4 +18,14 @@ class AetherFallbackPolicyTest {
     fun explicitThoroughModeIsPreservedAfterItsTurboFirstAttempt() {
         assertEquals("thorough", AetherAutoConnector.fallbackScanModeFor("thorough", "turbo"))
     }
+
+    @Test
+    fun automaticModeSkipsIpv6WhenThereIsNoDefaultIpv6Route() {
+        assertEquals("v4", AetherAutoConnector.ipVersionFor(false))
+    }
+
+    @Test
+    fun automaticModeKeepsDualStackWhenIpv6RouteExists() {
+        assertEquals("both", AetherAutoConnector.ipVersionFor(true))
+    }
 }
