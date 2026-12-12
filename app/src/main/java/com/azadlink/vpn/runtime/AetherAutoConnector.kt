@@ -281,6 +281,9 @@ object AetherAutoConnector {
     internal fun ipVersionFor(hasIpv6DefaultRoute: Boolean): String =
         if (hasIpv6DefaultRoute) "both" else "v4"
 
+    internal fun automaticIpVersion(context: Context): String =
+        ipVersionFor(hasIpv6DefaultRoute(context))
+
     private fun hasIpv6DefaultRoute(context: Context): Boolean = runCatching {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
         val network = manager.activeNetwork ?: return false
