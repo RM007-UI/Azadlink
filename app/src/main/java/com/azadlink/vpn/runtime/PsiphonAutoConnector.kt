@@ -24,6 +24,8 @@ object PsiphonAutoConnector {
         val run = generation.incrementAndGet()
         try {
             val app = context.applicationContext
+            onStatusMain(onStatus, "در حال آزمایش مسیر اینترنت و خانوادهٔ IP…")
+            val networkProfile = NetworkPreflight.inspect(app)
             val routingPrefs = app.getSharedPreferences("azadlink_routing", Context.MODE_PRIVATE)
             val countryCode = country.trim().uppercase().takeIf {
                 it.isEmpty() || it.matches(Regex("[A-Z]{2}"))
@@ -40,7 +42,7 @@ object PsiphonAutoConnector {
                 "scanMode" to "balanced",
                 "obfuscation" to "firewall",
                 "noizeProfile" to "firewall",
-                "ipVersion" to "both",
+                "ipVersion" to networkProfile.ipArgument,
                 "logLevel" to "info",
                 "endpoint" to "",
                 "socksPort" to 1819,
@@ -62,17 +64,17 @@ object PsiphonAutoConnector {
                 "--http-proxy", "127.0.0.1:1830",
                 "--scan", "balanced",
                 "--log-level", "info",
-                "--ip", "both",
+                "--ip", networkProfile.ipArgument,
                 "--validate-secs", "10",
                 "--reconnect-secs", "2",
                 "--noize", "firewall",
                 "--masque",
-                "--masque-sni", "www.cloudflare.com",
+                "--masque-sni", "cloudflareaccess.com",
                 "--h2"
             ) else emptyList()
 
             onStatusMain(onStatus, if (chainOverMasque)
-                "در حال راه‌اندازی زنجیرهٔ MASQUE → Psiphon…"
+                "آزمون شبکه کامل شد: ${networkProfile.summary()}؛ در حال راه‌اندازی MASQUE → Psiphon…"
             else "در حال راه‌اندازی Psiphon با موقعیت ${countryCode.ifBlank { "سریع‌ترین/خودکار" }}…")
 
             var sawConnecting = false
