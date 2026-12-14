@@ -69,16 +69,16 @@ object PsiphonAutoConnector {
                 "--reconnect-secs", "2",
                 "--noize", "firewall",
                 "--masque",
-                "--masque-sni", "cloudflareaccess.com",
-                "--h2"
+                "--masque-sni", "cloudflareaccess.com"
             ) else emptyList()
 
             onStatusMain(onStatus, if (chainOverMasque)
                 "آزمون شبکه کامل شد: ${networkProfile.summary()}؛ در حال راه‌اندازی MASQUE → Psiphon…"
             else "در حال راه‌اندازی Psiphon با موقعیت ${countryCode.ifBlank { "سریع‌ترین/خودکار" }}…")
 
-            var sawConnecting = false
             val attemptFinished = AtomicInteger(0)
+            var h2FallbackUsed = false
+            var sawConnecting = false
             lateinit var listener: (TunnelSnapshot) -> Unit
             lateinit var watchdog: Runnable
 
@@ -87,7 +87,26 @@ object PsiphonAutoConnector {
                 mainHandler.removeCallbacks(watchdog)
                 TunnelBus.removeStatusListener(listener)
                 AetherVpnService.stop(app)
-                onStatusMain(onStatus, message)
+                if (chainOverMasque && !h2FallbackUsed) {
+                    h2FallbackUsed = true
+                    onStatusMain(onStatus, "$message؛ تلاش H3 ناموفق بود، در حال پاک‌سازی و امتحان HTTP/2…")
+                    mainHandler.postDelayed({
+                        if (generation.get() == run) {
+                            try {
+                                sawConnecting = false
+                                attemptFinished.set(0)
+                                TunnelBus.addStatusListener(listener)
+                                AetherVpnService.start(app, TunnelConfig.fromMap(settings, args + "--h2"))
+                                mainHandler.postDelayed(watchdog, 315_000L)
+                            } catch (error: Throwable) {
+                                TunnelBus.removeStatusListener(listener)
+                                onStatusMain(onStatus, "تلاش جایگزین HTTP/2 هم شروع نشد: ${error.message ?: error.javaClass.simpleName}")
+                            }
+                        }
+                    }, 1400L)
+                } else {
+                    onStatusMain(onStatus, message)
+                }
             }
 
             listener = { snapshot ->
