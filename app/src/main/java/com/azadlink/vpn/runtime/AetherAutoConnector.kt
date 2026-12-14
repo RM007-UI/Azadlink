@@ -167,25 +167,24 @@ object AetherAutoConnector {
                             }
                         }
                         if (!stoppedCurrentAttempt) return
-                        if (!fallbackAttempt && autoFallback) {
-                            // A balanced scan samples only part of each subnet. If it finds no
-                            // gateway, widen the address search before changing transport.
+                        if (autoFallback && !fallbackAttempt) {
+                            // First widen the gateway search without changing transport.
                             onStatusOnMain(
                                 onStatus,
-                                "$reason؛ در حال گسترش اسکن به «$fallbackScanMode» با HTTP/2…"
+                                "$reason؛ در حال گسترش اسکن «$attemptScanMode» به «$fallbackScanMode» با انتقال ${attemptTransport.uppercase()}…"
                             )
                             mainHandler.postDelayed({
                                 if (connectionGeneration.get() == generation) {
-                                    startAttempt(fallbackScanMode, true, "h2", false)
+                                    startAttempt(fallbackScanMode, true, attemptTransport, transportFallbackAttempt)
                                 }
                             }, 1800L)
-                        } else if (autoFallback && attemptTransport == "h2" && !transportFallbackAttempt) {
-                            // Only try HTTP/3 after the wider H2 scan failed; many networks filter QUIC.
-                            onStatusOnMain(onStatus, "$reason؛ اسکن جایگزین هم ناموفق بود؛ در حال آزمون HTTP/3…")
-                            AetherVpnService.stop(appContext)
+                        } else if (autoFallback && !transportFallbackAttempt) {
+                            // After the wider scan fails, switch transport and retry the initial scan.
+                            val nextTransport = if (attemptTransport == "h3") "h2" else "h3"
+                            onStatusOnMain(onStatus, "$reason؛ در حال تغییر انتقال به ${nextTransport.uppercase()} و آزمون دوباره…")
                             mainHandler.postDelayed({
                                 if (connectionGeneration.get() == generation) {
-                                    startAttempt(attemptScanMode, fallbackAttempt, "h3", true)
+                                    startAttempt(firstScanMode, false, nextTransport, true)
                                 }
                             }, 1800L)
                         } else {
