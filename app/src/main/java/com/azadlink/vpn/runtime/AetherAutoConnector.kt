@@ -67,7 +67,7 @@ object AetherAutoConnector {
                         binary.absolutePath,
                         "--register", "masque",
                         "--log-level", "info",
-                        "--ip", "both"
+                        "--ip", networkProfile.ipArgument
                     ).directory(workDir).redirectErrorStream(true).redirectOutput(registrationLog).apply {
                         environment().putAll(envVars)
                     }.start()
