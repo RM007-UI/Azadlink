@@ -41,7 +41,8 @@ object AetherAutoConnector {
         }
         Thread({
             try {
-                onStatusOnMain(onStatus, "در حال بررسی موتور Aether…")
+                val networkProfile = NetworkPreflight.inspect(appContext)
+                onStatusOnMain(onStatus, "بررسی شبکه: ${networkProfile.summary()} · آماده‌سازی موتور Aether…")
                 val binary = File(appContext.applicationInfo.nativeLibraryDir, "libaether.so")
                 check(binary.isFile) {
                     "فایل موتور Aether در APK پیدا نشد؛ این ساخت هنوز موتور بومی را بسته‌بندی نکرده است."
@@ -97,7 +98,9 @@ object AetherAutoConnector {
                         .lowercase().let { if (it in setOf("turbo", "balanced", "thorough", "stealth", "ironclad")) it else "balanced" }
                 val firstScanMode = if (scanMode in setOf("thorough", "stealth", "ironclad")) "turbo" else scanMode
                 val fallbackScanMode = fallbackScanModeFor(scanMode, firstScanMode)
-                val ipVersion = if (automatic) "both" else (masquePrefs.getString("ip_version", "both") ?: "both")
+                // Automatic mode follows Android default routes; unknown routes safely use both.
+                val ipVersion = if (automatic) networkProfile.ipArgument else
+                    (masquePrefs.getString("ip_version", "both") ?: "both")
                 val obfuscation = if (automatic) "firewall" else (masquePrefs.getString("obfuscation", "firewall") ?: "firewall")
                 val transport = if (automatic) "h3" else if ((masquePrefs.getString("transport", "h2") ?: "h2") == "h2") "h2" else "h3"
                 val fragment = !automatic && masquePrefs.getBoolean("fragment", false) && transport == "h2"
