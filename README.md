@@ -2,7 +2,16 @@
 
 AzadLink is an experimental Android VPN client integrating Aether/MASQUE, Psiphon, Xray share-link protocols, and DNS tunnel engines.
 
-## Current version: 0.11.6
+## Current version: 0.11.7
+
+## v0.11.7 connection speed and stability
+
+- Automatic MASQUE starts with HTTP/2 over TCP and IPv4, then falls back to a wider IPv6/IPv4 scan and HTTP/3 only when needed.
+- The last transport that connected successfully is reused on later connections, and retry delays between fallback attempts are much shorter.
+- Capable devices get a higher Aether performance tier for larger buffers and faster gateway scans; Psiphon uses the same tuning.
+- Xray TUN traffic uses a 1400 MTU and the AsIs DNS strategy to reduce fragmentation and extra DNS latency.
+- DNS tunnel engines are probed faster after startup, and their TUN MTU is 1400.
+- CI runs Android lint (`lintDebug`) in addition to unit tests and APK assembly, and uploads the lint report.
 
 
 

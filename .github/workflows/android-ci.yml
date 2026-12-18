@@ -261,21 +261,21 @@ jobs:
             (
               github.ref == 'refs/heads/main' &&
               github.event_name == 'push' &&
-              contains(github.event.head_commit.message, 'Publish AzadLink v0.11.6 stable')
+              contains(github.event.head_commit.message, 'Publish AzadLink v0.11.7 stable')
             )
           )
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.11.6' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.11.7' }}
           target_commitish: ${{ github.sha }}
           prerelease: ${{ startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-') }}
-          name: AzadLink ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.11.6' }}${{ (startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-')) && ' · Pre-release' || ' · Stable' }}
+          name: AzadLink ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.11.7' }}${{ (startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-')) && ' · Pre-release' || ' · Stable' }}
           body: |
-            AzadLink v0.11.6 — signed Android APK.
+            AzadLink v0.11.7 — signed Android APK.
 
-            This release adds the modern minimal Persian-first interface with Home, Servers, Protocols and Settings sections, while preserving the v0.11.5 connection state, timer, protocol selection and MASQUE → Psiphon chain behavior.
+            This release speeds up VPN connection and improves tunnel throughput: automatic MASQUE starts with HTTP/2 and IPv4, remembers the last working transport, falls back faster, and applies a higher Aether performance tier on capable phones. Xray and DNS tunnels use a 1400 MTU, Xray routes with the AsIs DNS strategy, and DNS engines are probed faster after startup.
 
-            The release build runs regression tests for protocol parsing, WireGuard profile parsing, Xray config generation, reconnect backoff and Aether fallback policy. Native Aether, Xray, Psiphon and DNS engines are packaged for arm64-v8a. Real device and network behavior still requires testing on the target phone.
+            The release build runs regression tests, Android lint, and assembles the signed APK with the native Aether, Xray, Psiphon and DNS engines for arm64-v8a. Real device and network behavior still requires testing on the target phone.
           files: app/build/outputs/apk/release/app-release.apk
           generate_release_notes: true
       - name: Publish build summary

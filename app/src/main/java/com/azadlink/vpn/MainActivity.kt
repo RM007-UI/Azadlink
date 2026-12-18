@@ -24,6 +24,7 @@ import android.widget.TextView
 import android.widget.Toast
 import android.net.VpnService
 import android.content.ActivityNotFoundException
+import androidx.core.content.ContextCompat
 import com.azadlink.vpn.runtime.ExternalEngineProfiles
 import com.azadlink.vpn.runtime.PsiphonAutoConnector
 import com.azadlink.vpn.runtime.PsiphonTunnelRuntime
@@ -130,8 +131,7 @@ class MainActivity : Activity() {
         super.onStart()
         if (!receiverRegistered) {
             val filter = IntentFilter(AzadLinkVpnService.ACTION_STATUS)
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            else { @Suppress("DEPRECATION") registerReceiver(statusReceiver, filter) }
+            ContextCompat.registerReceiver(this, statusReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
             receiverRegistered = true
         }
         refreshState()
@@ -497,7 +497,7 @@ class MainActivity : Activity() {
             about.addView(label(tr("دربارهٔ AzadLink", "About AzadLink"), 14, ink, true))
             about.addView(gap(5))
             about.addView(label(tr("یک رابط یکپارچه برای مدیریت چند موتور و پروتکل اتصال.", "One interface for multiple engines and connection protocols."), 11, muted))
-            about.addView(gap(4)); about.addView(label("Version 0.11.6", 11, muted))
+            about.addView(gap(4)); about.addView(label("Version 0.11.7", 11, muted))
             page.addView(about)
         }
 
