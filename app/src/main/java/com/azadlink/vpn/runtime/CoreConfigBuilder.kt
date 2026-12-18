@@ -15,6 +15,9 @@ import java.nio.charset.StandardCharsets
  * foreground VPN service is responsible for starting the core and TUN.
  */
 object CoreConfigBuilder {
+    /** 1400 avoids fragmentation and retransmissions on mobile networks with a smaller path MTU. */
+    const val TUN_MTU = 1400
+
     fun build(profile: ProtocolProfile): String {
         require(profile.protocol in setOf(Protocol.WIREGUARD, Protocol.VLESS, Protocol.VMESS, Protocol.TROJAN, Protocol.SHADOWSOCKS)) {
             "این پروتکل از مسیر Xray استفاده نمی‌کند"
@@ -34,7 +37,7 @@ object CoreConfigBuilder {
     private fun fullConfig(proxy: JsonObject): JsonObject {
         val tunSettings = JsonObject().apply {
             addProperty("name", "azadlink0")
-            addProperty("mtu", 1500)
+            addProperty("mtu", TUN_MTU)
         }
         val tun = JsonObject().apply {
             addProperty("tag", "tun-in")
@@ -83,7 +86,9 @@ object CoreConfigBuilder {
             add("inbounds", JsonArray().apply { add(tun); add(localSocks) })
             add("outbounds", JsonArray().apply { add(proxy); add(direct); add(block) })
             add("routing", JsonObject().apply {
-                addProperty("domainStrategy", "IPIfNonMatch")
+                // Every connection goes to the proxy outbound, so local DNS lookups are
+                // wasted latency. AsIs sends sniffed domains straight to the server.
+                addProperty("domainStrategy", "AsIs")
                 add("rules", rules)
             })
         }

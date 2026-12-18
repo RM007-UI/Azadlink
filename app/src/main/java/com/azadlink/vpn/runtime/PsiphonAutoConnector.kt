@@ -41,6 +41,7 @@ object PsiphonAutoConnector {
                 "obfuscation" to "firewall",
                 "noizeProfile" to "firewall",
                 "ipVersion" to "both",
+                "perfProfile" to AetherAutoConnector.devicePerfProfile(app).orEmpty(),
                 "logLevel" to "info",
                 "endpoint" to "",
                 "socksPort" to 1819,

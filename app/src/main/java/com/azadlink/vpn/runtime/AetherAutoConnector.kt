@@ -88,8 +88,8 @@ object AetherAutoConnector {
                 val routingPrefs = appContext.getSharedPreferences("azadlink_routing", Context.MODE_PRIVATE)
                 // Balanced ranks several verified gateways and chooses the fastest one.
                 // --quick-reconnect lets Aether reuse its persisted last-working endpoint on later connects.
-                // Try native HTTP/3 first; HTTP/2 remains the automatic fallback when QUIC is blocked.
-                // Respect explicit advanced choices only when the user selected Manual mode.
+                // Automatic mode starts with HTTP/2 over TCP and falls back to HTTP/3; manual
+                // choices are respected only when the user selected Manual mode.
                 val connectionMode = masquePrefs.getString("connection_mode", "auto") ?: "auto"
                 val automatic = connectionMode != "manual"
                 val scanMode = if (automatic) "balanced" else
@@ -97,9 +97,16 @@ object AetherAutoConnector {
                         .lowercase().let { if (it in setOf("turbo", "balanced", "thorough", "stealth", "ironclad")) it else "balanced" }
                 val firstScanMode = if (scanMode in setOf("thorough", "stealth", "ironclad")) "turbo" else scanMode
                 val fallbackScanMode = fallbackScanModeFor(scanMode, firstScanMode)
-                val ipVersion = if (automatic) "both" else (masquePrefs.getString("ip_version", "both") ?: "both")
+                val perfProfile = devicePerfProfile(appContext)
+                // Automatic mode starts on HTTP/2 (TCP) because it works on networks that
+                // drop QUIC; HTTP/3 stays as the fallback and the last working transport
+                // is remembered so later connects are fast. IPv4 is scanned first too.
+                val ipVersion = if (automatic) ConnectionPolicy.autoIpVersion(false)
+                    else (masquePrefs.getString("ip_version", "both") ?: "both")
                 val obfuscation = if (automatic) "firewall" else (masquePrefs.getString("obfuscation", "firewall") ?: "firewall")
-                val transport = if (automatic) "h3" else if ((masquePrefs.getString("transport", "h2") ?: "h2") == "h2") "h2" else "h3"
+                val transport = if (automatic)
+                    ConnectionPolicy.preferredTransport(masquePrefs.getString("last_transport", null))
+                else if ((masquePrefs.getString("transport", "h2") ?: "h2") == "h2") "h2" else "h3"
                 val fragment = !automatic && masquePrefs.getBoolean("fragment", false) && transport == "h2"
                 val autoFallback = connectionMode == "auto" || masquePrefs.getBoolean("auto_fallback", true)
                 // The CONNECT authority is cloudflareaccess.com; matching SNI avoids routing the
@@ -108,14 +115,20 @@ object AetherAutoConnector {
                     (masquePrefs.getString("sni", "www.cloudflare.com")?.trim()?.takeIf { it.isNotEmpty() } ?: "www.cloudflare.com")
                 val manualEndpoint = if (automatic) "" else masquePrefs.getString("endpoint", "")?.trim().orEmpty()
 
-                fun startAttempt(attemptScanMode: String, fallbackAttempt: Boolean, attemptTransport: String = transport, transportFallbackAttempt: Boolean = false) {
+                fun startAttempt(
+                    attemptScanMode: String,
+                    fallbackAttempt: Boolean,
+                    attemptTransport: String = transport,
+                    transportFallbackAttempt: Boolean = false,
+                    attemptIpVersion: String = ipVersion,
+                ) {
                     if (connectionGeneration.get() != generation) return
                     val arguments = mutableListOf(
                         "--bind", "127.0.0.1:" + SOCKS_PORT,
                         "--http-proxy", "127.0.0.1:" + HTTP_PORT,
                         "--scan", attemptScanMode,
                         "--log-level", "info",
-                        "--ip", ipVersion,
+                        "--ip", attemptIpVersion,
                         "--validate-secs", "10",
                         "--reconnect-secs", "2",
                         "--quick-reconnect",
@@ -133,7 +146,8 @@ object AetherAutoConnector {
                         "scanMode" to attemptScanMode,
                         "obfuscation" to obfuscation,
                         "noizeProfile" to obfuscation,
-                        "ipVersion" to ipVersion,
+                        "ipVersion" to attemptIpVersion,
+                        "perfProfile" to perfProfile.orEmpty(),
                         "logLevel" to "info",
                         "endpoint" to if (fallbackAttempt) "" else manualEndpoint,
                         "socksPort" to SOCKS_PORT,
@@ -170,24 +184,30 @@ object AetherAutoConnector {
                         if (!fallbackAttempt && autoFallback) {
                             // A balanced scan samples only part of each subnet. If it finds no
                             // gateway, widen the address search before changing transport.
+                            val fallbackIp = if (automatic) ConnectionPolicy.autoIpVersion(true) else ipVersion
                             onStatusOnMain(
                                 onStatus,
-                                "$reason؛ در حال گسترش اسکن به «$fallbackScanMode» با HTTP/2…"
+                                "$reason؛ در حال گسترش اسکن به «$fallbackScanMode» با ${attemptTransport.uppercase()}…"
                             )
                             mainHandler.postDelayed({
                                 if (connectionGeneration.get() == generation) {
-                                    startAttempt(fallbackScanMode, true, "h2", false)
+                                    startAttempt(fallbackScanMode, true, attemptTransport, false, fallbackIp)
                                 }
-                            }, 1800L)
-                        } else if (autoFallback && attemptTransport == "h2" && !transportFallbackAttempt) {
-                            // Only try HTTP/3 after the wider H2 scan failed; many networks filter QUIC.
-                            onStatusOnMain(onStatus, "$reason؛ اسکن جایگزین هم ناموفق بود؛ در حال آزمون HTTP/3…")
+                            }, ConnectionPolicy.RETRY_DELAY_MS)
+                        } else if (autoFallback && !transportFallbackAttempt) {
+                            // Only try the other transport after the wider scan failed; many networks filter QUIC.
+                            val otherTransport = ConnectionPolicy.transportFallback(attemptTransport)
+                            val fallbackIp = if (automatic) ConnectionPolicy.autoIpVersion(true) else ipVersion
+                            onStatusOnMain(
+                                onStatus,
+                                "$reason؛ اسکن جایگزین هم ناموفق بود؛ در حال آزمون ${otherTransport.uppercase()}…"
+                            )
                             AetherVpnService.stop(appContext)
                             mainHandler.postDelayed({
                                 if (connectionGeneration.get() == generation) {
-                                    startAttempt(attemptScanMode, fallbackAttempt, "h3", true)
+                                    startAttempt(attemptScanMode, fallbackAttempt, otherTransport, true, fallbackIp)
                                 }
-                            }, 1800L)
+                            }, ConnectionPolicy.RETRY_DELAY_MS)
                         } else {
                             onStatusOnMain(
                                 onStatus,
@@ -209,6 +229,8 @@ object AetherAutoConnector {
                                     if (attemptFinished.compareAndSet(0, 1)) {
                                         mainHandler.removeCallbacks(watchdog)
                                         TunnelBus.removeStatusListener(statusListener)
+                                        // Remember the transport that really carried traffic.
+                                        masquePrefs.edit().putString("last_transport", attemptTransport).apply()
                                         val prefix = if (fallbackAttempt) "تونل MASQUE در تلاش جایگزین برقرار شد." else "تونل MASQUE برقرار شد."
                                         onStatusOnMain(onStatus, prefix + " انتقال " + attemptTransport.uppercase() + "؛ پراکسی موتور پاسخ داد و رابط VPN برقرار شد.")
                                     }
@@ -274,18 +296,29 @@ object AetherAutoConnector {
     }
 
     private fun attemptTimeoutMs(scanMode: String, fallbackAttempt: Boolean, automatic: Boolean): Long {
-        // Balanced compares multiple verified endpoints; allow its ranking window to finish.
+        // Balanced compares multiple verified endpoints; allow its ranking window to finish,
+        // but stop a stuck attempt early so the wider fallback scan can start sooner.
         // Turbo fallback remains the short path if the first scan cannot connect.
         if (automatic && !fallbackAttempt && scanMode.equals("balanced", ignoreCase = true)) {
-            return 190_000L
+            return 150_000L
         }
         return when (scanMode.trim().lowercase()) {
             "turbo", "fast" -> 115_000L
             "thorough", "deep", "pro" -> 370_000L
             "stealth", "quiet", "ironclad", "real", "verify", "guaranteed" -> 250_000L
-            else -> 190_000L
+            else -> 150_000L
         }
     }
+
+    /** Picks an Aether performance tier from real device resources (null = Aether auto-detect). */
+    internal fun devicePerfProfile(context: Context): String? = runCatching {
+        val cores = Runtime.getRuntime().availableProcessors()
+        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val info = android.app.ActivityManager.MemoryInfo()
+        manager?.getMemoryInfo(info)
+        val totalRamMb = if (manager != null) info.totalMem / (1024L * 1024L) else 0L
+        ConnectionPolicy.recommendedPerfProfile(cores, totalRamMb)
+    }.getOrNull()
 
     private fun hasIdentity(file: File): Boolean = runCatching {
         file.isFile && Regex("^device_id\\s*=", RegexOption.MULTILINE).containsMatchIn(file.readText())

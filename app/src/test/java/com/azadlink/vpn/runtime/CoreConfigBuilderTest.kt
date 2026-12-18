@@ -25,6 +25,9 @@ class CoreConfigBuilderTest {
         assertEquals("cdn.example", outbound.getAsJsonObject("streamSettings").getAsJsonObject("tlsSettings").get("serverName").asString)
         assertEquals("/ws", outbound.getAsJsonObject("streamSettings").getAsJsonObject("wsSettings").get("path").asString)
         assertEquals("proxy", routingRule.get("outboundTag").asString)
+        assertEquals("AsIs", root.getAsJsonObject("routing").get("domainStrategy").asString)
+        val tunSettings = root.getAsJsonArray("inbounds").first().asJsonObject.getAsJsonObject("settings")
+        assertEquals(CoreConfigBuilder.TUN_MTU, tunSettings.get("mtu").asInt)
         assertTrue(root.getAsJsonArray("inbounds").size() >= 2)
     }
 

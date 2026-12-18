@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.azadlink.vpn.R
 import com.azadlink.vpn.core.Protocol
+import com.azadlink.vpn.runtime.ConnectionPolicy
 import org.bepass.oblivion.vpn.TProxyService
 import org.json.JSONArray
 import org.json.JSONObject
@@ -256,12 +257,14 @@ class ExternalDnsVpnService : VpnService() {
     }
 
     private fun awaitSocks5(id: Int, process: Process, log: File, port: Int, timeoutMs: Long) {
-        val deadline = System.currentTimeMillis() + timeoutMs
+        val startedAt = System.currentTimeMillis()
+        val deadline = startedAt + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             checkCurrent(id)
             if (!process.isAlive) error("موتور DNS پیش از آماده‌شدن خارج شد. " + logTail(log))
             if (probeSocks5(port)) return
-            Thread.sleep(1_300L)
+            val elapsed = System.currentTimeMillis() - startedAt
+            Thread.sleep(ConnectionPolicy.socksPollDelayMillis(elapsed))
         }
         error("پراکسی SOCKS5 آماده نشد. " + logTail(log))
     }
@@ -286,7 +289,7 @@ class ExternalDnsVpnService : VpnService() {
     private fun establishTun(protocol: Protocol, prefs: android.content.SharedPreferences): ParcelFileDescriptor {
         val builder = Builder()
             .setSession("AzadLink · " + protocol.displayName)
-            .setMtu(1500)
+            .setMtu(DNS_TUN_MTU)
             .addAddress("198.18.0.1", 30)
             .addAddress("fc00::1", 126)
             .addRoute("0.0.0.0", 0)
@@ -318,7 +321,7 @@ class ExternalDnsVpnService : VpnService() {
         val safePath = file.absolutePath.replace("'", "")
         return """
             tunnel:
-              mtu: 1500
+              mtu: $DNS_TUN_MTU
               ipv4: 198.18.0.1
               ipv6: 'fc00::1'
               post-up-script: ''
@@ -406,6 +409,7 @@ class ExternalDnsVpnService : VpnService() {
     companion object {
         private const val CHANNEL_ID = "azadlink_dns_tunnel"
         private const val NOTIFICATION_ID = 1101
+        private const val DNS_TUN_MTU = 1400
         const val ACTION_CONNECT = "com.azadlink.vpn.DNS_CONNECT"
         const val ACTION_DISCONNECT = "com.azadlink.vpn.DNS_DISCONNECT"
         const val EXTRA_PROFILE = "dns_profile"

@@ -75,7 +75,7 @@ class AzadLinkVpnService : VpnService(), CoreCallbackHandler {
                 publishStatus("در حال ایجاد رابط VPN…")
                 val builder = Builder()
                     .setSession("AzadLink · $currentLabel")
-                    .setMtu(1500)
+                    .setMtu(CoreConfigBuilder.TUN_MTU)
                     .addAddress("10.0.0.2", 30)
                     .addRoute("0.0.0.0", 0)
                     .addDnsServer("1.1.1.1")
@@ -167,8 +167,8 @@ class AzadLinkVpnService : VpnService(), CoreCallbackHandler {
             )
             val connection = (java.net.URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection(socksProxy)
                 as javax.net.ssl.HttpsURLConnection).apply {
-                connectTimeout = 12_000
-                readTimeout = 12_000
+                connectTimeout = 8_000
+                readTimeout = 8_000
                 instanceFollowRedirects = true
                 requestMethod = "GET"
             }
