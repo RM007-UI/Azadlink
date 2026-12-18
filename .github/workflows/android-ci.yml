@@ -163,8 +163,15 @@ jobs:
           build_client https://github.com/masterking32/MasterDnsVPN.git main ./cmd/client libazadlink_masterdns
           build_client https://github.com/nullroute1970/StormDNS.git main ./cmd/client libazadlink_stormdns
           build_client https://github.com/mahsanet/dnstt.git master ./cmd/dnstt-client libazadlink_dnstt
-      - name: Run unit tests and assemble debug APK
-        run: gradle -PaetherAbi=arm64-v8a testDebugUnitTest assembleDebug
+      - name: Run unit tests, lint and assemble debug APK
+        run: gradle -PaetherAbi=arm64-v8a testDebugUnitTest lintDebug assembleDebug
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: azadlink-lint-report
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: azadlink-debug-apk-arm64
