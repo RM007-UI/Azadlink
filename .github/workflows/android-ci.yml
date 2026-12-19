@@ -277,6 +277,7 @@ jobs:
 
             The release build runs regression tests, Android lint, and assembles the signed APK with the native Aether, Xray, Psiphon and DNS engines for arm64-v8a. Real device and network behavior still requires testing on the target phone.
           files: app/build/outputs/apk/release/app-release.apk
+          fail_on_unmatched_files: true
           generate_release_notes: true
       - name: Publish build summary
         if: always()

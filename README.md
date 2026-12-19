@@ -44,7 +44,7 @@ Regression tests cover share-link parsing, WireGuard block parsing, Xray configu
 - `AZADLINK_KEY_ALIAS`
 - `AZADLINK_KEY_PASSWORD`
 
-Keep a secure offline backup of the keystore. If it is lost, future APKs cannot use the same Android signing identity. Once these secrets are configured, every non-pull-request branch build also produces a **signed release APK** as an Actions artifact. To publish a versioned public release, push a version tag such as `v0.9.1`; CI then attaches that same signed APK to the GitHub Release.
+Keep a secure offline backup of the keystore. If it is lost, future APKs cannot use the same Android signing identity. Once these secrets are configured, every non-pull-request branch build also produces a **signed release APK** as an Actions artifact. To publish a versioned public release, push a version tag such as `v0.9.1`, or push a commit to `main` whose message contains `Publish AzadLink v0.11.7 stable`. CI then creates the release tag and attaches that same signed APK to the GitHub Release.
 
 The regular CI build also publishes an arm64 debug APK as a separate Actions artifact for testing. Debug builds are not the stable signed release.
 
